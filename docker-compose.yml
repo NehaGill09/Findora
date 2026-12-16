@@ -21,6 +21,7 @@ services:
       dockerfile: Dockerfile.api
     environment:
       API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:3000}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://findora:findora-local@db:5432/findora}
     ports:
       - "8000:8000"
     depends_on:

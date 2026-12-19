@@ -1,18 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowRight, Bell, Camera, CheckCircle2, Compass, Search, ShieldCheck, Sparkles, MapPin, Plus, PackageSearch } from "lucide-react";
 
 type ApiReport = { id: number; report_type: "lost" | "found"; title: string; description: string; category: string; event_date: string; location_label: string; status: string; image_url: string | null; created_at: string };
 type Report = { id: number; title: string; category: string; kind: "Lost" | "Found"; place: string; date: string; color: string; match?: number };
 const API = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
 function toReport(item: ApiReport): Report { return { id: item.id, title: item.title, category: item.category, kind: item.report_type === "lost" ? "Lost" : "Found", place: item.location_label, date: new Date(item.created_at).toLocaleDateString(), color: "Not specified" }; }
-const initialReports: Report[] = [
-  { id: 1, title: "Navy blue backpack", category: "Bags", kind: "Found", place: "City Library", date: "Today", color: "Navy", match: 94 },
-  { id: 2, title: "Silver water bottle", category: "Accessories", kind: "Lost", place: "Central Park", date: "Yesterday", color: "Silver", match: 88 },
-  { id: 3, title: "Wireless earbuds case", category: "Electronics", kind: "Found", place: "North Station", date: "2 days ago", color: "White", match: 81 }
-];
-
 export default function Home() {
   const [reports, setReports] = useState<Report[]>([]);
   const [query, setQuery] = useState("");

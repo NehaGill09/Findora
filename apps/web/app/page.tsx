@@ -3,7 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Bell, Camera, CheckCircle2, Compass, Search, ShieldCheck, Sparkles, MapPin, Plus, PackageSearch } from "lucide-react";
 
+type ApiReport = { id: number; report_type: "lost" | "found"; title: string; description: string; category: string; event_date: string; location_label: string; status: string; image_url: string | null; created_at: string };
 type Report = { id: number; title: string; category: string; kind: "Lost" | "Found"; place: string; date: string; color: string; match?: number };
+const API = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
+function toReport(item: ApiReport): Report { return { id: item.id, title: item.title, category: item.category, kind: item.report_type === "lost" ? "Lost" : "Found", place: item.location_label, date: new Date(item.created_at).toLocaleDateString(), color: "Not specified" }; }
 const initialReports: Report[] = [
   { id: 1, title: "Navy blue backpack", category: "Bags", kind: "Found", place: "City Library", date: "Today", color: "Navy", match: 94 },
   { id: 2, title: "Silver water bottle", category: "Accessories", kind: "Lost", place: "Central Park", date: "Yesterday", color: "Silver", match: 88 },
@@ -11,29 +14,71 @@ const initialReports: Report[] = [
 ];
 
 export default function Home() {
-  const [reports, setReports] = useState<Report[]>(initialReports);
+  const [reports, setReports] = useState<Report[]>([]);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<"Lost" | "Found">("Lost");
   const [showForm, setShowForm] = useState(false);
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState("Personal items");
   const [place, setPlace] = useState("");
+  const [description, setDescription] = useState("");
+  const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [apiStatus, setApiStatus] = useState("Connecting");
 
+  async function loadReports(search = query) {
+    const params = new URLSearchParams({ limit: "100" });
+    if (search.trim()) params.set("q", search.trim());
+    const response = await fetch(API + "/api/v1/reports?" + params.toString());
+    if (!response.ok) throw new Error("Could not load reports");
+    const data: ApiReport[] = await response.json();
+    setReports(data.map(toReport));
+  }
+
   useEffect(() => {
-    const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-    fetch(base + "/health").then(r => r.ok ? r.json() : Promise.reject()).then(() => setApiStatus("API online")).catch(() => setApiStatus("Demo mode"));
+    let active = true;
+    fetch(API + "/health").then(r => r.ok ? r.json() : Promise.reject()).then(async () => {
+      if (!active) return;
+      setApiStatus("API online");
+      await loadReports("");
+    }).catch(() => {
+      if (active) { setApiStatus("API unavailable"); setNotice("Could not connect to Findora API. Start the backend and refresh."); }
+    });
+    return () => { active = false; };
   }, []);
 
-  const filtered = useMemo(() => reports.filter(r => (r.title + " " + r.category + " " + r.place).toLowerCase().includes(query.toLowerCase())), [reports, query]);
+  useEffect(() => {
+    if (apiStatus !== "API online") return;
+    const timer = window.setTimeout(() => { loadReports(query).catch(() => setNotice("Search could not be refreshed. Please try again.")); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [query, apiStatus]);
 
-  function submitReport(e: React.FormEvent) {
+  const filtered = reports;
+
+  async function submitReport(e: React.FormEvent) {
     e.preventDefault();
-    if (!title.trim() || !place.trim()) return;
-    setReports(current => [{ id: Date.now(), title: title.trim(), category, kind, place: place.trim(), date: "Just now", color: "Not specified" }, ...current]);
-    setTitle(""); setPlace(""); setShowForm(false);
-    setNotice("Your report was added to this demo. Connect the API to persist reports.");
+    if (!title.trim() || !place.trim() || description.trim().length < 10) return;
+    setSaving(true);
+    try {
+      const response = await fetch(API + "/api/v1/reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          report_type: kind.toLowerCase(), title: title.trim(), description: description.trim(),
+          category, event_date: new Date().toISOString().slice(0, 10), location_label: place.trim()
+        })
+      });
+      if (!response.ok) {
+        const detail = await response.json().catch(() => null);
+        throw new Error(detail?.detail?.[0]?.msg || detail?.detail || "Could not publish report");
+      }
+      const created: ApiReport = await response.json();
+      setReports(current => [toReport(created), ...current]);
+      setTitle(""); setPlace(""); setDescription(""); setShowForm(false);
+      setNotice("Your report was saved successfully.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not publish report. Please try again.");
+    } finally { setSaving(false); }
   }
 
   return (
@@ -68,7 +113,7 @@ export default function Home() {
       </section>
 
       <section id="discover" className="bg-white py-16"><div className="mx-auto max-w-7xl px-6">
-        <div className="flex flex-wrap items-end justify-between gap-5"><div><p className="text-xs font-black uppercase tracking-[.2em] text-moss">Community board</p><h2 className="mt-2 text-3xl font-black tracking-tight sm:text-4xl">Recent discoveries</h2><p className="mt-2 text-slate-500">Browse sample reports or search for an item.</p></div><div className="rounded-full bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-500">{apiStatus}</div></div>
+        <div className="flex flex-wrap items-end justify-between gap-5"><div><p className="text-xs font-black uppercase tracking-[.2em] text-moss">Community board</p><h2 className="mt-2 text-3xl font-black tracking-tight sm:text-4xl">Recent discoveries</h2><p className="mt-2 text-slate-500">Browse community reports saved in the Findora database.</p></div><div className="rounded-full bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-500">{apiStatus}</div></div>
         <div className="mt-8 flex flex-col gap-3 sm:flex-row"><div className="relative flex-1"><Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search items, categories, places..." className="w-full rounded-2xl border border-slate-200 bg-paper py-4 pl-12 pr-4 outline-none focus:border-moss"/></div><button onClick={() => setShowForm(true)} className="rounded-2xl bg-moss px-6 py-4 font-bold text-white">Add a report</button></div>
         <div className="mt-7 grid gap-4 md:grid-cols-3">{filtered.map(report => <article key={report.id} className="rounded-3xl border border-slate-100 bg-paper p-5 transition hover:-translate-y-1 hover:shadow-soft"><div className="flex items-center justify-between"><span className={report.kind === "Lost" ? "rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800" : "rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-moss"}>{report.kind}</span><span className="text-xs text-slate-400">{report.date}</span></div><div className="my-5 grid h-32 place-items-center rounded-2xl bg-[#e9eee7] text-5xl">{report.category === "Bags" ? "🎒" : report.category === "Electronics" ? "🎧" : "📦"}</div><h3 className="text-lg font-extrabold">{report.title}</h3><p className="mt-1 text-sm text-slate-500">{report.category} · {report.color}</p><div className="mt-4 flex items-center gap-2 text-sm text-slate-500"><MapPin size={15}/>{report.place}</div>{report.match && <div className="mt-4 flex items-center gap-2 border-t border-slate-200 pt-4 text-xs font-bold text-moss"><Sparkles size={14}/>{report.match}% potential similarity <span className="font-normal text-slate-400">(demo)</span></div>}</article>)}</div>
         {filtered.length === 0 && <div className="py-16 text-center text-slate-500">No reports match that search yet.</div>}
@@ -79,7 +124,7 @@ export default function Home() {
       <section id="safety" className="bg-ink py-14 text-white"><div className="mx-auto flex max-w-7xl flex-col gap-5 px-6 md:flex-row md:items-center md:justify-between"><div className="max-w-2xl"><p className="text-xs font-black uppercase tracking-[.2em] text-emerald-300">People first</p><h2 className="mt-2 text-3xl font-black">A match is a lead, not proof.</h2><p className="mt-3 leading-7 text-white/65">Keep unique identifying details private. Verify ownership through information only the true owner would know, and meet in a safe public place.</p></div><div className="flex items-center gap-3 rounded-2xl bg-white/10 p-5"><ShieldCheck size={28} className="text-emerald-300"/><span className="text-sm font-bold">Privacy is part of the product.</span></div></div></section>
       <footer className="mx-auto flex max-w-7xl flex-col gap-2 px-6 py-8 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between"><span className="font-black tracking-tight text-ink">findora.</span><span>Find what was lost. Reunite what matters.</span><span>Early development · {new Date().getFullYear()}</span></footer>
 
-      {showForm && <div className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-4"><form onSubmit={submitReport} className="w-full max-w-lg rounded-3xl bg-white p-7 shadow-2xl"><div className="flex items-center justify-between"><h2 className="text-2xl font-black">Report an item</h2><button type="button" onClick={() => setShowForm(false)} className="rounded-full bg-slate-100 px-3 py-2 text-sm">Close</button></div><p className="mt-2 text-sm text-slate-500">Add a basic report to the local demo board.</p><div className="mt-6 grid grid-cols-2 gap-2"><button type="button" onClick={() => setKind("Lost")} className={kind === "Lost" ? "rounded-xl bg-moss p-3 font-bold text-white" : "rounded-xl bg-slate-100 p-3 font-bold"}>I lost it</button><button type="button" onClick={() => setKind("Found")} className={kind === "Found" ? "rounded-xl bg-moss p-3 font-bold text-white" : "rounded-xl bg-slate-100 p-3 font-bold"}>I found it</button></div><label className="mt-5 block text-sm font-bold">Item name<input required value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Black umbrella" className="mt-2 w-full rounded-xl border border-slate-200 p-3 font-normal outline-none focus:border-moss"/></label><label className="mt-4 block text-sm font-bold">Category<select value={category} onChange={e => setCategory(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 p-3 font-normal"><option>Personal items</option><option>Bags</option><option>Electronics</option><option>Accessories</option><option>Documents</option><option>Keys</option></select></label><label className="mt-4 block text-sm font-bold">Approximate place<input required value={place} onChange={e => setPlace(e.target.value)} placeholder="e.g. City Library" className="mt-2 w-full rounded-xl border border-slate-200 p-3 font-normal outline-none focus:border-moss"/></label><p className="mt-3 text-xs leading-5 text-slate-400">Do not include your home address, phone number, serial number, or private proof-of-ownership details.</p><button type="submit" className="mt-6 w-full rounded-xl bg-ink p-4 font-bold text-white hover:bg-moss">Publish demo report</button></form></div>}
+      {showForm && <div className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-4"><form onSubmit={submitReport} className="w-full max-w-lg rounded-3xl bg-white p-7 shadow-2xl"><div className="flex items-center justify-between"><h2 className="text-2xl font-black">Report an item</h2><button type="button" onClick={() => setShowForm(false)} className="rounded-full bg-slate-100 px-3 py-2 text-sm">Close</button></div><p className="mt-2 text-sm text-slate-500">Your report will be saved to the community board.</p><div className="mt-6 grid grid-cols-2 gap-2"><button type="button" onClick={() => setKind("Lost")} className={kind === "Lost" ? "rounded-xl bg-moss p-3 font-bold text-white" : "rounded-xl bg-slate-100 p-3 font-bold"}>I lost it</button><button type="button" onClick={() => setKind("Found")} className={kind === "Found" ? "rounded-xl bg-moss p-3 font-bold text-white" : "rounded-xl bg-slate-100 p-3 font-bold"}>I found it</button></div><label className="mt-5 block text-sm font-bold">Item name<input required value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Black umbrella" className="mt-2 w-full rounded-xl border border-slate-200 p-3 font-normal outline-none focus:border-moss"/></label><label className="mt-4 block text-sm font-bold">Description<textarea required minLength={10} value={description} onChange={e => setDescription(e.target.value)} placeholder="Describe the item without revealing private ownership details." className="mt-2 w-full rounded-xl border border-slate-200 p-3 font-normal outline-none focus:border-moss" rows={3}/></label><label className="mt-4 block text-sm font-bold">Category<select value={category} onChange={e => setCategory(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 p-3 font-normal"><option>Personal items</option><option>Bags</option><option>Electronics</option><option>Accessories</option><option>Documents</option><option>Keys</option></select></label><label className="mt-4 block text-sm font-bold">Approximate place<input required value={place} onChange={e => setPlace(e.target.value)} placeholder="e.g. City Library" className="mt-2 w-full rounded-xl border border-slate-200 p-3 font-normal outline-none focus:border-moss"/></label><p className="mt-3 text-xs leading-5 text-slate-400">Do not include your home address, phone number, serial number, or private proof-of-ownership details.</p><button type="submit" disabled={saving} className="mt-6 w-full rounded-xl bg-ink p-4 font-bold text-white hover:bg-moss">{saving ? "Saving…" : "Publish report"}</button></form></div>}
       {notice && <button onClick={() => setNotice("")} className="fixed bottom-5 right-5 z-40 max-w-sm rounded-2xl bg-ink px-5 py-4 text-left text-sm font-semibold text-white shadow-xl">{notice} ×</button>}
     </main>
   );

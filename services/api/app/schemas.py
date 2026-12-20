@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ReportCreate(BaseModel):
@@ -11,7 +11,7 @@ class ReportCreate(BaseModel):
     category: str = Field(min_length=2, max_length=60)
     event_date: date
     location_label: str = Field(min_length=2, max_length=160)
-    image_url: HttpUrl | None = None
+    image_url: str | None = Field(default=None, max_length=500)
 
     @field_validator("title", "description", "category", "location_label")
     @classmethod

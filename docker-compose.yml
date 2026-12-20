@@ -23,10 +23,12 @@ services:
       API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:3000}
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://findora:findora-local@db:5432/findora}
       UPLOAD_DIR: /app/uploads
+      HF_HOME: /root/.cache/huggingface
     ports:
       - "8000:8000"
     volumes:
       - findora_uploads:/app/uploads
+      - findora_model_cache:/root/.cache/huggingface
     depends_on:
       db:
         condition: service_healthy
@@ -45,3 +47,4 @@ services:
 volumes:
   findora_db:
   findora_uploads:
+  findora_model_cache:

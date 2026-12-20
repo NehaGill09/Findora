@@ -1,12 +1,15 @@
 from datetime import date
+from io import BytesIO
 
+from PIL import Image
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
-from app import main as main_module\nfrom app.main import app
+from app import main as main_module
+from app.main import app
 
 engine = create_engine(
     "sqlite://",
@@ -29,18 +32,20 @@ app.dependency_overrides[get_db] = override_get_db
 client = TestClient(app)
 
 
+def report_payload(report_type="lost", title="Blue water bottle", image_url=None):
+    return {
+        "report_type": report_type,
+        "title": title,
+        "description": "A blue insulated bottle with a silver lid.",
+        "category": "Accessories",
+        "event_date": date.today().isoformat(),
+        "location_label": "University library",
+        "image_url": image_url,
+    }
+
+
 def test_create_and_list_report():
-    response = client.post(
-        "/api/v1/reports",
-        json={
-            "report_type": "lost",
-            "title": "Blue water bottle",
-            "description": "A blue insulated bottle with a silver lid.",
-            "category": "Accessories",
-            "event_date": date.today().isoformat(),
-            "location_label": "University library",
-        },
-    )
+    response = client.post("/api/v1/reports", json=report_payload())
     assert response.status_code == 201
     created = response.json()
     assert created["title"] == "Blue water bottle"
@@ -53,19 +58,10 @@ def test_create_and_list_report():
 
 
 def test_rejects_invalid_report_type():
-    response = client.post(
-        "/api/v1/reports",
-        json={
-            "report_type": "maybe",
-            "title": "A wallet",
-            "description": "A brown leather wallet.",
-            "category": "Personal items",
-            "event_date": date.today().isoformat(),
-            "location_label": "Main station",
-        },
-    )
+    payload = report_payload()
+    payload["report_type"] = "maybe"
+    response = client.post("/api/v1/reports", json=payload)
     assert response.status_code == 422
-
 
 
 def test_upload_image_sanitizes_and_serves_file(tmp_path, monkeypatch):
@@ -97,3 +93,48 @@ def test_upload_rejects_non_image(tmp_path, monkeypatch):
         files={"file": ("notes.txt", b"not an image", "text/plain")},
     )
     assert response.status_code == 400
+
+
+def test_visual_matches_rank_opposite_report_types(tmp_path, monkeypatch):
+    monkeypatch.setattr(main_module, "UPLOAD_DIR", tmp_path)
+    (tmp_path / "lost.jpg").write_bytes(b"mock image")
+    (tmp_path / "found.jpg").write_bytes(b"mock image")
+    (tmp_path / "other.jpg").write_bytes(b"mock image")
+
+    def fake_embed(path):
+        if path.name == "other.jpg":
+            return [0.0, 1.0, 0.0]
+        return [1.0, 0.0, 0.0]
+
+    monkeypatch.setattr(main_module, "embed_image", fake_embed)
+    lost = client.post(
+        "/api/v1/reports",
+        json=report_payload("lost", "Blue water bottle", "/uploads/lost.jpg"),
+    ).json()
+    client.post(
+        "/api/v1/reports",
+        json=report_payload("found", "Blue bottle found", "/uploads/found.jpg"),
+    )
+    client.post(
+        "/api/v1/reports",
+        json=report_payload("found", "Different item", "/uploads/other.jpg"),
+    )
+
+    response = client.get(f"/api/v1/reports/{lost['id']}/matches")
+    assert response.status_code == 200
+    matches = response.json()
+    assert len(matches) == 2
+    assert matches[0]["title"] == "Blue bottle found"
+    assert matches[0]["score"] > matches[1]["score"]
+    assert matches[0]["category_match"] is True
+    assert matches[0]["image_similarity"] == 100.0
+
+
+def test_visual_matches_require_a_photo():
+    response = client.post(
+        "/api/v1/reports",
+        json=report_payload("lost", "No photo report"),
+    )
+    report_id = response.json()["id"]
+    matches = client.get(f"/api/v1/reports/{report_id}/matches")
+    assert matches.status_code == 422

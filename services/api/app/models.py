@@ -21,3 +21,11 @@ class Report(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True
     )
+
+
+class ReportEmbedding(Base):
+    __tablename__ = "report_embeddings"
+
+    report_id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    vector_json: Mapped[str] = mapped_column(Text)
+    model_name: Mapped[str] = mapped_column(String(120))

@@ -70,6 +70,9 @@ def test_rejects_invalid_report_type():
 
 def test_upload_image_sanitizes_and_serves_file(tmp_path, monkeypatch):
     monkeypatch.setattr(main_module, "UPLOAD_DIR", tmp_path)
+    uploads_mount = next(route for route in app.routes if getattr(route, "name", None) == "uploads")
+    monkeypatch.setattr(uploads_mount.app, "directory", str(tmp_path))
+    monkeypatch.setattr(uploads_mount.app, "all_directories", [str(tmp_path)])
     image = Image.new("RGB", (32, 24), color=(30, 120, 80))
     buffer = BytesIO()
     image.save(buffer, format="PNG")

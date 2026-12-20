@@ -39,7 +39,7 @@ For running without Docker, see [apps/web/README.md](apps/web/README.md) and [se
 - Use approximate public locations; share exact handover details privately.
 - A similarity score is a lead, not a verdict.
 - Verify ownership using details that were not included in the public report.
-- This MVP does not process payments or guarantee item recovery.
+- This MVP does not authenticate users, moderate uploads, process claims, perform AI visual matching, process payments, or guarantee item recovery. Uploaded images use a local Docker volume for development; production should use private object storage.
 
 ## Roadmap
 

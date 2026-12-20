@@ -1,7 +1,13 @@
+import io
+import os
+import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from PIL import Image, UnidentifiedImageError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -14,22 +20,27 @@ from .schemas import ReportCreate, ReportRead
 class Settings(BaseSettings):
     app_name: str = "Findora API"
     api_cors_origins: str = "http://localhost:3000"
+    upload_dir: str = "uploads"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
 settings = Settings()
+UPLOAD_DIR = Path(settings.upload_dir)
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_IMAGE_PIXELS = 20_000_000
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     # Lightweight bootstrap for the MVP. Replace with Alembic migrations before production.
     Base.metadata.create_all(bind=engine)
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     yield
 
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.2.0",
+    version="0.3.0",
     description="API for the Findora lost-and-found network",
     lifespan=lifespan,
 )
@@ -41,6 +52,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
 )
+app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR), check_dir=False), name="uploads")
 
 
 @app.get("/health", tags=["system"])
@@ -50,7 +62,36 @@ def health():
 
 @app.get("/api/v1", tags=["system"])
 def api_root():
-    return {"name": "Findora API", "version": "0.2.0", "status": "early-development"}
+    return {"name": "Findora API", "version": "0.3.0", "status": "early-development"}
+
+
+@app.post("/api/v1/uploads", tags=["uploads"])
+async def upload_image(file: UploadFile = File(...)):
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    await file.close()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Choose an image to upload")
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image must be 5 MB or smaller")
+
+    try:
+        with Image.open(io.BytesIO(raw)) as probe:
+            if probe.format not in {"JPEG", "PNG", "WEBP"}:
+                raise HTTPException(status_code=415, detail="Only JPEG, PNG, and WebP images are supported")
+            if probe.width * probe.height > MAX_IMAGE_PIXELS:
+                raise HTTPException(status_code=413, detail="Image dimensions are too large")
+            probe.verify()
+        with Image.open(io.BytesIO(raw)) as source:
+            source.load()
+            image = source.convert("RGB")
+            image.thumbnail((2048, 2048))
+            filename = f"{uuid.uuid4().hex}.jpg"
+            UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+            image.save(UPLOAD_DIR / filename, format="JPEG", quality=88, optimize=True)
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+        raise HTTPException(status_code=400, detail="The uploaded file is not a valid supported image") from None
+
+    return {"url": f"/uploads/{filename}", "content_type": "image/jpeg"}
 
 
 @app.post(

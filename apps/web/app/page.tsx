@@ -72,6 +72,18 @@ export default function Home() {
     if (!title.trim() || !place.trim() || description.trim().length < 10) return;
     setSaving(true);
     try {
+      let imageUrl: string | null = null;
+      if (photo) {
+        const formData = new FormData();
+        formData.append("file", photo);
+        const uploadResponse = await fetch(API + "/api/v1/uploads", { method: "POST", body: formData });
+        if (!uploadResponse.ok) {
+          const detail = await uploadResponse.json().catch(() => null);
+          throw new Error(detail?.detail || "Photo upload failed");
+        }
+        const uploaded: { url: string } = await uploadResponse.json();
+        imageUrl = uploaded.url;
+      }
       const response = await fetch(API + "/api/v1/reports", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

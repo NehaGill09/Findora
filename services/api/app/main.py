@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from . import models
 from .database import Base, engine, get_db
 from .schemas import ReportCreate, ReportRead
+from .matching import MODEL_NAME, cosine_similarity, decode_vector, embed_image, encode_vector, lexical_overlap
 
 
 class Settings(BaseSettings):
@@ -105,6 +106,102 @@ def create_report(payload: ReportCreate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(report)
     return report
+
+
+def _report_image_path(image_url: str | None) -> Path | None:
+    if not image_url or not image_url.startswith("/uploads/"):
+        return None
+    candidate = (UPLOAD_DIR / image_url.removeprefix("/uploads/")).resolve()
+    root = UPLOAD_DIR.resolve()
+    if root not in candidate.parents or not candidate.is_file():
+        return None
+    return candidate
+
+
+def _get_report_embedding(report: models.Report, db: Session) -> list[float] | None:
+    stored = db.get(models.ReportEmbedding, report.id)
+    if stored and stored.model_name == MODEL_NAME:
+        return decode_vector(stored.vector_json)
+    image_path = _report_image_path(report.image_url)
+    if image_path is None:
+        return None
+    vector = embed_image(image_path)
+    if stored is None:
+        stored = models.ReportEmbedding(report_id=report.id, vector_json=encode_vector(vector), model_name=MODEL_NAME)
+        db.add(stored)
+    else:
+        stored.vector_json = encode_vector(vector)
+        stored.model_name = MODEL_NAME
+    db.flush()
+    return vector
+
+
+@app.get("/api/v1/reports/{report_id}/matches", tags=["matching"])
+def find_report_matches(
+    report_id: int,
+    limit: int = Query(default=10, ge=1, le=30),
+    db: Session = Depends(get_db),
+):
+    report = db.get(models.Report, report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Report not found")
+    if not report.image_url:
+        raise HTTPException(status_code=422, detail="Add a photo to this report to find visual matches")
+
+    try:
+        source_vector = _get_report_embedding(report, db)
+        if source_vector is None:
+            raise HTTPException(status_code=422, detail="The report photo is unavailable")
+        opposite_type = "found" if report.report_type == "lost" else "lost"
+        candidates = db.scalars(
+            select(models.Report).where(
+                models.Report.status == "open",
+                models.Report.report_type == opposite_type,
+                models.Report.id != report.id,
+            )
+        ).all()
+        results = []
+        for candidate in candidates:
+            candidate_vector = _get_report_embedding(candidate, db)
+            if candidate_vector is None:
+                continue
+            image_similarity = max(0.0, min(1.0, cosine_similarity(source_vector, candidate_vector)))
+            category_match = report.category.casefold() == candidate.category.casefold()
+            keyword_similarity = lexical_overlap(
+                f"{report.title} {report.description}",
+                f"{candidate.title} {candidate.description}",
+            )
+            location_match = report.location_label.casefold() == candidate.location_label.casefold()
+            score = (
+                image_similarity * 0.88
+                + (0.07 if category_match else 0.0)
+                + keyword_similarity * 0.03
+                + (0.02 if location_match else 0.0)
+            ) * 100
+            results.append({
+                "report_id": candidate.id,
+                "title": candidate.title,
+                "report_type": candidate.report_type,
+                "category": candidate.category,
+                "location_label": candidate.location_label,
+                "image_url": candidate.image_url,
+                "score": round(score, 1),
+                "image_similarity": round(image_similarity * 100, 1),
+                "category_match": category_match,
+                "keyword_similarity": round(keyword_similarity * 100, 1),
+                "location_match": location_match,
+            })
+        db.commit()
+        return sorted(results, key=lambda item: item["score"], reverse=True)[:limit]
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail="Visual matching is temporarily unavailable. The CLIP model may still be downloading.",
+        ) from error
 
 
 @app.get("/api/v1/reports", response_model=list[ReportRead], tags=["reports"])

@@ -34,6 +34,13 @@ export default function Home() {
   }
 
   useEffect(() => {
+    if (!photo) { setPhotoPreview(""); return; }
+    const url = URL.createObjectURL(photo);
+    setPhotoPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [photo]);
+
+  useEffect(() => {
     let active = true;
     fetch(API + "/health").then(r => r.ok ? r.json() : Promise.reject()).then(async () => {
       if (!active) return;

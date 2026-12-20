@@ -6,7 +6,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
-from app.main import app
+from app import main as main_module\nfrom app.main import app
 
 engine = create_engine(
     "sqlite://",
@@ -65,3 +65,32 @@ def test_rejects_invalid_report_type():
         },
     )
     assert response.status_code == 422
+
+
+
+def test_upload_image_sanitizes_and_serves_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(main_module, "UPLOAD_DIR", tmp_path)
+    image = Image.new("RGB", (32, 24), color=(30, 120, 80))
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+
+    uploaded = client.post(
+        "/api/v1/uploads",
+        files={"file": ("item.png", buffer.getvalue(), "image/png")},
+    )
+
+    assert uploaded.status_code == 200
+    image_url = uploaded.json()["url"]
+    assert image_url.startswith("/uploads/")
+    served = client.get(image_url)
+    assert served.status_code == 200
+    assert served.headers["content-type"] == "image/jpeg"
+
+
+def test_upload_rejects_non_image(tmp_path, monkeypatch):
+    monkeypatch.setattr(main_module, "UPLOAD_DIR", tmp_path)
+    response = client.post(
+        "/api/v1/uploads",
+        files={"file": ("notes.txt", b"not an image", "text/plain")},
+    )
+    assert response.status_code == 400

@@ -7,9 +7,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from services.api.app.database import Base, get_db
-from services.api.app import main as main_module
-from services.api.app.main import app
+from app.database import Base, get_db
+from app import main as main_module
+from app.main import app
 
 engine = create_engine(
     "sqlite://",

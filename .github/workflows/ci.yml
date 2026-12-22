@@ -13,7 +13,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r services/api/requirements.txt
       - run: python -c "from services.api.app.main import app; assert app.title == 'Findora API'"
-      - run: cd services/api && pytest
+      - run: cd services/api && PYTHONPATH=. pytest
   web:
     runs-on: ubuntu-latest
     steps:
